@@ -28,8 +28,101 @@ def setup_download(monkeypatch, tmp_path, outputs):
 
     monkeypatch.setattr(downloader.asyncio, "create_subprocess_exec", spawn)
     monkeypatch.setattr(downloader, "TASK_LOG_DIR", tmp_path / "logs", raising=False)
+    monkeypatch.setattr(downloader, "HISTORY_PATH", tmp_path / "history.json", raising=False)
+    monkeypatch.setattr(downloader, "APP_HOME", tmp_path, raising=False)
     task = downloader.Task("abcdef123456", "https://www.youtube.com/watch?v=0Zy8bksnKVs", "Audio", "bestaudio[ext=m4a]/bestaudio", "仅音频")
     return downloader.DownloadManager(), task, calls
+
+
+def test_history_persists_and_paginates(monkeypatch, tmp_path):
+    monkeypatch.setattr(downloader, "HISTORY_PATH", tmp_path / "history.json", raising=False)
+    monkeypatch.setattr(downloader, "APP_HOME", tmp_path, raising=False)
+    monkeypatch.setattr(downloader, "TASK_LOG_DIR", tmp_path / "logs", raising=False)
+
+    manager = downloader.DownloadManager()
+    for index in range(25):
+        manager.add(
+            "https://www.youtube.com/watch?v=VhnAyq6cEjQ",
+            f"Video {index}",
+            "22",
+            "720p MP4",
+        )
+
+    page1 = manager.list_page(page=1, page_size=20)
+    page2 = manager.list_page(page=2, page_size=20)
+    assert page1["total"] == 25
+    assert page1["total_pages"] == 2
+    assert len(page1["items"]) == 20
+    assert len(page2["items"]) == 5
+    assert page1["items"][0]["title"] == "Video 24"
+    assert page2["items"][-1]["title"] == "Video 0"
+    assert (tmp_path / "history.json").is_file()
+
+    restored = downloader.DownloadManager()
+    assert restored.list_page(page=1)["total"] == 25
+    interrupted = next(task for task in restored.tasks.values() if task.title == "Video 0")
+    assert interrupted.status == "queued"
+
+
+def test_interrupted_active_tasks_become_failed_on_reload(monkeypatch, tmp_path):
+    monkeypatch.setattr(downloader, "HISTORY_PATH", tmp_path / "history.json", raising=False)
+    monkeypatch.setattr(downloader, "APP_HOME", tmp_path, raising=False)
+    monkeypatch.setattr(downloader, "TASK_LOG_DIR", tmp_path / "logs", raising=False)
+
+    manager = downloader.DownloadManager()
+    task = manager.add("https://www.youtube.com/watch?v=VhnAyq6cEjQ", "Live", "22", "720p MP4")
+    task.status = "downloading"
+    manager._persist()
+
+    restored = downloader.DownloadManager()
+    assert restored.get(task.id).status == "failed"
+    assert "重启" in restored.get(task.id).error
+
+
+def test_refresh_chrome_cookies_clears_cache_and_sets_source(monkeypatch, tmp_path):
+    monkeypatch.setattr(downloader, "HISTORY_PATH", tmp_path / "history.json", raising=False)
+    monkeypatch.setattr(downloader, "APP_HOME", tmp_path, raising=False)
+
+    calls = []
+
+    class ProbeProcess:
+        def __init__(self):
+            self.returncode = 0
+
+        async def communicate(self):
+            return b"jNQXAC9IVRw\n", b""
+
+        def kill(self):
+            return None
+
+        async def wait(self):
+            return self.returncode
+
+    async def spawn(*args, **kwargs):
+        calls.append(args)
+        return ProbeProcess()
+
+    class FakeSettings:
+        cookies_browser = ""
+        cookies_path = "/tmp/old.txt"
+
+        @classmethod
+        def load(cls):
+            return cls()
+
+        def save(self):
+            return None
+
+    monkeypatch.setattr(downloader.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(downloader, "Settings", FakeSettings)
+
+    service = downloader.VideoService()
+    service._cache["https://www.youtube.com/watch?v=x"] = (0, {"title": "cached"})
+    settings = asyncio.run(downloader.refresh_chrome_cookies(service))
+    assert settings.cookies_browser == "chrome"
+    assert settings.cookies_path == ""
+    assert service._cache == {}
+    assert calls and calls[0][calls[0].index("--cookies-from-browser") + 1] == "chrome"
 
 
 def test_aria_http_error_retries_native_and_keeps_complete_private_log(monkeypatch, tmp_path):

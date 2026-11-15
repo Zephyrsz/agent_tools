@@ -799,6 +799,59 @@ h1 {
   gap: 10px;
 }
 
+.cookie-source-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  gap: 8px;
+  align-items: center;
+}
+
+.cookie-source-row select {
+  min-width: 0;
+}
+
+.cookie-source-row .icon-button {
+  width: 40px;
+  height: 40px;
+}
+
+.cookie-source-row .icon-button.is-spinning svg {
+  animation: cookie-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cookie-source-row .icon-button.is-spinning svg {
+    animation: none;
+  }
+}
+
+@keyframes cookie-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.history-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.history-pagination .button {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 11px;
+}
+
+.history-pagination__label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
 .settings-form input:not([type="checkbox"]),
 .settings-form select {
   width: 100%;

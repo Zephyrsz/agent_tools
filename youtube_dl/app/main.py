@@ -10,8 +10,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .core import MANAGED_COOKIES_PATH, MAX_COOKIE_FILE_BYTES, Settings, dependency_status, store_managed_cookies
-from .downloader import DownloadError, DownloadManager, VideoService, task_log_path
+from .core import (
+    HISTORY_PAGE_SIZE,
+    MANAGED_COOKIES_PATH,
+    MAX_COOKIE_FILE_BYTES,
+    Settings,
+    dependency_status,
+    store_managed_cookies,
+)
+from .downloader import DownloadError, DownloadManager, VideoService, refresh_chrome_cookies, task_log_path
 
 
 BASE_DIR = Path(__file__).parent
@@ -122,7 +129,17 @@ async def clear_cookies() -> None:
     settings.cookies_browser = ""
     settings.cookies_path = ""
     settings.save()
+    video_service.clear_cache()
     MANAGED_COOKIES_PATH.unlink(missing_ok=True)
+
+
+@app.post("/api/cookies/refresh")
+async def refresh_cookies() -> dict[str, object]:
+    try:
+        settings = await refresh_chrome_cookies(video_service)
+        return settings.public()
+    except DownloadError as exc:
+        raise api_error(exc) from exc
 
 
 @app.post("/api/parse")
@@ -137,8 +154,8 @@ async def parse_video(payload: ParseRequest) -> dict[str, Any]:
 
 
 @app.get("/api/tasks")
-async def list_tasks() -> list[dict[str, Any]]:
-    return [task.public() for task in reversed(download_manager.tasks.values())]
+async def list_tasks(page: int = 1, page_size: int = HISTORY_PAGE_SIZE) -> dict[str, Any]:
+    return download_manager.list_page(page=page, page_size=page_size)
 
 
 @app.post("/api/tasks", status_code=201)

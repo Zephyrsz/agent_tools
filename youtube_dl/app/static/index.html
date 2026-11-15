@@ -124,15 +124,26 @@
             <div class="section__heading">
               <div>
                 <p class="section__kicker">02</p>
-                <h2 id="queue-title">下载队列</h2>
+                <h2 id="queue-title">下载历史</h2>
               </div>
-              <span id="queue-count" class="section__meta">0 个任务</span>
+              <span id="queue-count" class="section__meta">0 条记录</span>
             </div>
             <div id="queue-empty" class="queue-empty">
               <i data-lucide="inbox" aria-hidden="true"></i>
-              <span>队列为空</span>
+              <span>暂无下载记录</span>
             </div>
             <div id="task-list" class="task-list" aria-live="polite"></div>
+            <nav id="history-pagination" class="history-pagination" aria-label="历史分页" hidden>
+              <button id="history-prev" class="button button--secondary" type="button">
+                <i data-lucide="chevron-left" aria-hidden="true"></i>
+                <span>上一页</span>
+              </button>
+              <span id="history-page-label" class="history-pagination__label">第 1 / 1 页</span>
+              <button id="history-next" class="button button--secondary" type="button">
+                <span>下一页</span>
+                <i data-lucide="chevron-right" aria-hidden="true"></i>
+              </button>
+            </nav>
           </section>
         </div>
 
@@ -198,36 +209,17 @@
                   <label for="cookie-source">Cookie 来源</label>
                   <span id="cookie-state" class="mini-state">未配置</span>
                 </div>
-                <select id="cookie-source" name="cookie_source">
-                  <option value="">不使用 Cookie</option>
-                  <option value="chrome">Chrome</option>
-                  <option value="safari">Safari</option>
-                  <option value="firefox">Firefox</option>
-                  <option value="edge">Microsoft Edge</option>
-                  <option value="brave">Brave</option>
-                  <option value="chromium">Chromium</option>
-                  <option value="upload">加载 Cookie 文件</option>
-                  <option value="path">已有 Cookie 路径</option>
-                </select>
-                <p class="field-hint"><i data-lucide="lock-keyhole" aria-hidden="true"></i>仅由 yt-dlp 在本机读取</p>
-                <button id="clear-cookie" class="text-action text-action--danger" type="button" hidden>清除 Cookie 配置</button>
-              </div>
-
-              <div id="cookie-upload-group" class="field-group" hidden>
-                <label for="cookie-file">选择 Netscape Cookie 文件</label>
-                <div class="file-loader">
-                  <input id="cookie-file" type="file" accept=".txt,text/plain">
-                  <button id="upload-cookie" class="button button--secondary" type="button">
-                    <i data-lucide="upload" aria-hidden="true"></i>
-                    <span>加载文件</span>
+                <div class="cookie-source-row">
+                  <select id="cookie-source" name="cookie_source">
+                    <option value="">不使用 Cookie</option>
+                    <option value="chrome">Chrome</option>
+                  </select>
+                  <button id="refresh-cookie" class="icon-button" type="button" aria-label="刷新 Cookie" title="从 Chrome 刷新 Cookie" disabled>
+                    <i data-lucide="refresh-cw"></i>
                   </button>
                 </div>
-                <p id="cookie-file-status" class="field-hint">最大 2 MB</p>
-              </div>
-
-              <div id="cookie-path-group" class="field-group" hidden>
-                <label for="cookies-path">Cookie 文件路径</label>
-                <input id="cookies-path" name="cookies_path" type="text" autocomplete="off" placeholder="/path/to/cookies.txt">
+                <p class="field-hint"><i data-lucide="lock-keyhole" aria-hidden="true"></i>仅由 yt-dlp 从本机 Chrome 读取</p>
+                <button id="clear-cookie" class="text-action text-action--danger" type="button" hidden>清除 Cookie 配置</button>
               </div>
 
               <div class="field-group">

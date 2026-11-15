@@ -43,9 +43,14 @@ def test_browser_cookie_source_takes_priority(tmp_path: Path) -> None:
     assert "--cookies" not in args
 
 
-def test_rejects_unknown_cookie_browser(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="不支持"):
-        Settings(download_dir=str(tmp_path), cookies_browser="unknown").validated()
+def test_unknown_cookie_browser_is_cleared(tmp_path: Path) -> None:
+    settings = Settings(download_dir=str(tmp_path), cookies_browser="firefox").validated()
+    assert settings.cookies_browser == ""
+
+
+def test_chrome_cookie_browser_is_kept(tmp_path: Path) -> None:
+    settings = Settings(download_dir=str(tmp_path), cookies_browser="Chrome").validated()
+    assert settings.cookies_browser == "chrome"
 
 
 def test_validates_netscape_youtube_cookies() -> None:

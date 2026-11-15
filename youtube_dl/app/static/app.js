@@ -2,6 +2,9 @@ const state = {
   video: null,
   settings: null,
   tasks: [],
+  historyPage: 1,
+  historyTotalPages: 1,
+  historyTotal: 0,
   toastTimer: null,
 };
 
@@ -29,19 +32,18 @@ document.addEventListener("DOMContentLoaded", () => {
     queueCount: document.querySelector("#queue-count"),
     queueEmpty: document.querySelector("#queue-empty"),
     taskList: document.querySelector("#task-list"),
+    historyPagination: document.querySelector("#history-pagination"),
+    historyPrev: document.querySelector("#history-prev"),
+    historyNext: document.querySelector("#history-next"),
+    historyPageLabel: document.querySelector("#history-page-label"),
     settingsForm: document.querySelector("#settings-form"),
     connections: document.querySelector("#connections"),
     sleepMin: document.querySelector("#sleep-min"),
     sleepMax: document.querySelector("#sleep-max"),
     downloadDir: document.querySelector("#download-dir"),
-    cookiesPath: document.querySelector("#cookies-path"),
     cookieSource: document.querySelector("#cookie-source"),
     cookieSourceGroup: document.querySelector("#cookie-source-group"),
-    cookieUploadGroup: document.querySelector("#cookie-upload-group"),
-    cookiePathGroup: document.querySelector("#cookie-path-group"),
-    cookieFile: document.querySelector("#cookie-file"),
-    cookieFileStatus: document.querySelector("#cookie-file-status"),
-    uploadCookie: document.querySelector("#upload-cookie"),
+    refreshCookie: document.querySelector("#refresh-cookie"),
     clearCookie: document.querySelector("#clear-cookie"),
     proxyUrl: document.querySelector("#proxy-url"),
     clearProxy: document.querySelector("#clear-proxy"),
@@ -59,13 +61,14 @@ document.addEventListener("DOMContentLoaded", () => {
   els.queueButton.addEventListener("click", addToQueue);
   els.settingsForm.addEventListener("submit", saveSettings);
   els.cookieSource.addEventListener("change", updateCookieSource);
-  els.cookieFile.addEventListener("change", updateCookieFileStatus);
-  els.uploadCookie.addEventListener("click", uploadCookieFile);
+  els.refreshCookie.addEventListener("click", refreshCookieConfig);
   els.clearCookie.addEventListener("click", clearCookieConfig);
   els.configureCookies.addEventListener("click", focusCookieSettings);
   els.refreshHealth.addEventListener("click", loadHealth);
   els.formatList.addEventListener("change", updateSelectedFormat);
   els.taskList.addEventListener("click", handleTaskAction);
+  els.historyPrev.addEventListener("click", () => changeHistoryPage(-1));
+  els.historyNext.addEventListener("click", () => changeHistoryPage(1));
   document.querySelectorAll("[data-step]").forEach((button) => {
     button.addEventListener("click", () => stepConnections(Number(button.dataset.step)));
   });
@@ -199,6 +202,7 @@ async function addToQueue() {
         format_label: `${format.label} ${format.container}`,
       }),
     });
+    state.historyPage = 1;
     showToast("已加入下载队列");
     await loadTasks();
   } catch (error) {
@@ -210,16 +214,27 @@ async function addToQueue() {
 
 async function loadTasks() {
   try {
-    state.tasks = await api("/api/tasks");
+    const payload = await api(`/api/tasks?page=${state.historyPage}&page_size=20`);
+    state.tasks = payload.items || [];
+    state.historyPage = payload.page || 1;
+    state.historyTotalPages = payload.total_pages || 1;
+    state.historyTotal = payload.total || 0;
     renderTasks();
   } catch (_) {
     // Polling recovers automatically when the local server is available again.
   }
 }
 
+function changeHistoryPage(delta) {
+  const next = state.historyPage + delta;
+  if (next < 1 || next > state.historyTotalPages) return;
+  state.historyPage = next;
+  loadTasks();
+}
+
 function renderTasks() {
-  els.queueCount.textContent = `${state.tasks.length} 个任务`;
-  els.queueEmpty.hidden = state.tasks.length > 0;
+  els.queueCount.textContent = `${state.historyTotal} 条记录`;
+  els.queueEmpty.hidden = state.historyTotal > 0;
   els.taskList.innerHTML = state.tasks.map((task) => {
     const active = ["queued", "downloading", "merging"].includes(task.status);
     const detail = task.error || [task.detail, task.speed, task.eta ? `剩余 ${task.eta}` : ""].filter(Boolean).join(" · ");
@@ -244,6 +259,14 @@ function renderTasks() {
       </article>
     `;
   }).join("");
+
+  const showPager = state.historyTotal > 20;
+  els.historyPagination.hidden = !showPager;
+  if (showPager) {
+    els.historyPageLabel.textContent = `第 ${state.historyPage} / ${state.historyTotalPages} 页`;
+    els.historyPrev.disabled = state.historyPage <= 1;
+    els.historyNext.disabled = state.historyPage >= state.historyTotalPages;
+  }
   refreshIcons();
 }
 
@@ -276,9 +299,7 @@ async function loadSettings() {
     els.sleepMin.value = state.settings.sleep_min;
     els.sleepMax.value = state.settings.sleep_max;
     els.downloadDir.value = state.settings.download_dir;
-    els.cookiesPath.value = state.settings.cookies_path || "";
-    els.cookieSource.value = state.settings.cookies_browser
-      || (state.settings.cookies_managed ? "upload" : state.settings.cookies_path ? "path" : "");
+    els.cookieSource.value = state.settings.cookies_browser === "chrome" ? "chrome" : "";
     updateCookieSource();
     els.cookieState.textContent = state.settings.cookies_configured ? "已就绪" : "未配置";
     els.cookieState.classList.toggle("mini-state--ok", state.settings.cookies_configured);
@@ -315,12 +336,8 @@ async function saveSettings(event) {
         connections: Number(els.connections.value),
         sleep_min: min,
         sleep_max: max,
-        cookies_path: els.cookieSource.value === "path"
-          ? els.cookiesPath.value.trim()
-          : els.cookieSource.value === "upload" && state.settings?.cookies_managed
-            ? state.settings.cookies_path
-            : "",
-        cookies_browser: ["", "upload", "path"].includes(els.cookieSource.value) ? "" : els.cookieSource.value,
+        cookies_path: "",
+        cookies_browser: els.cookieSource.value === "chrome" ? "chrome" : "",
         proxy_url: proxy,
       }),
     });
@@ -337,53 +354,29 @@ async function saveSettings(event) {
 
 function updateCookieSource() {
   const source = els.cookieSource.value;
-  els.cookieUploadGroup.hidden = source !== "upload";
-  els.cookiePathGroup.hidden = source !== "path";
-  const browserOption = els.cookieSource.selectedOptions[0]?.textContent;
-  const uploadReady = source === "upload" && state.settings?.cookies_managed;
-  const pathReady = source === "path" && Boolean(els.cookiesPath.value.trim());
-  const browserReady = !["", "upload", "path"].includes(source);
-  els.cookieState.textContent = uploadReady
-    ? "已加载"
-    : source === "upload"
-      ? "等待文件"
-      : source === "path"
-        ? (pathReady ? "本地路径" : "未配置")
-        : source
-          ? browserOption
-          : "未配置";
-  els.cookieState.classList.toggle("mini-state--ok", uploadReady || pathReady || browserReady);
+  const ready = source === "chrome";
+  els.cookieState.textContent = ready ? "Chrome" : "未配置";
+  els.cookieState.classList.toggle("mini-state--ok", ready);
+  els.refreshCookie.disabled = !ready;
 }
 
-function updateCookieFileStatus() {
-  const file = els.cookieFile.files[0];
-  els.cookieFileStatus.textContent = file ? `${file.name} · ${formatBytes(file.size)}` : "最大 2 MB";
-}
-
-async function uploadCookieFile() {
-  const file = els.cookieFile.files[0];
-  if (!file) {
-    showToast("请先选择 Cookie 文件", true);
-    els.cookieFile.focus();
+async function refreshCookieConfig() {
+  if (els.cookieSource.value !== "chrome") {
+    showToast("请先选择 Chrome 作为 Cookie 来源", true);
     return;
   }
-  if (file.size > 2 * 1024 * 1024) {
-    showToast("Cookie 文件不能超过 2 MB", true);
-    return;
-  }
-  const form = new FormData();
-  form.append("file", file, file.name);
-  els.uploadCookie.disabled = true;
+  els.refreshCookie.disabled = true;
+  els.refreshCookie.classList.add("is-spinning");
   try {
-    state.settings = await api("/api/cookies/upload", { method: "POST", body: form });
-    els.cookieFile.value = "";
+    state.settings = await api("/api/cookies/refresh", { method: "POST" });
+    els.cookieSource.value = "chrome";
     await loadSettings();
-    els.cookieFileStatus.textContent = `${state.settings.cookies_file_name} · 已安全加载`;
-    showToast("Cookie 文件已加载");
+    showToast("已从 Chrome 刷新 Cookie");
   } catch (error) {
     showToast(error.message, true);
   } finally {
-    els.uploadCookie.disabled = false;
+    els.refreshCookie.classList.remove("is-spinning");
+    updateCookieSource();
   }
 }
 
@@ -392,8 +385,6 @@ async function clearCookieConfig() {
   try {
     await api("/api/cookies", { method: "DELETE" });
     await loadSettings();
-    els.cookieFile.value = "";
-    els.cookieFileStatus.textContent = "最大 2 MB";
     showToast("Cookie 配置已清除");
   } catch (error) {
     showToast(error.message, true);

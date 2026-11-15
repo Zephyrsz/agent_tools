@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .core import Settings, normalize_youtube_url
+from .core import APP_HOME, HISTORY_PATH, Settings, normalize_youtube_url
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -196,6 +196,9 @@ class VideoService:
     def __init__(self) -> None:
         self._cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
+    def clear_cache(self) -> None:
+        self._cache.clear()
+
     async def parse(self, raw_url: str, settings: Settings) -> dict[str, Any]:
         url = normalize_youtube_url(raw_url)
         cached = self._cache.get(url)
@@ -226,6 +229,41 @@ class VideoService:
         return result
 
 
+async def refresh_chrome_cookies(video_service: VideoService) -> Settings:
+    """将 Cookie 来源切换为 Chrome，清空解析缓存，并验证可读取浏览器 Cookie。"""
+    settings = Settings.load()
+    settings.cookies_browser = "chrome"
+    settings.cookies_path = ""
+    settings.save()
+    video_service.clear_cache()
+
+    process = await asyncio.create_subprocess_exec(
+        "yt-dlp",
+        "--ignore-config",
+        "--cookies-from-browser",
+        "chrome",
+        "--skip-download",
+        "--quiet",
+        "--no-warnings",
+        "--print",
+        "%(id)s",
+        "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=60)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise DownloadError("刷新 Cookie 超时，请完全退出 Chrome 后重试，或检查钥匙串授权") from None
+
+    combined = b"\n".join(part for part in (stderr, stdout) if part).decode("utf-8", "replace")
+    if process.returncode != 0:
+        raise DownloadError(_friendly_error(combined) or "无法从 Chrome 刷新 Cookie")
+    return settings
+
+
 class DownloadManager:
     def __init__(self) -> None:
         self.tasks: OrderedDict[str, Task] = OrderedDict()
@@ -233,6 +271,72 @@ class DownloadManager:
         self.processes: dict[str, asyncio.subprocess.Process] = {}
         self.worker: asyncio.Task[None] | None = None
         self._last_job_finished = 0.0
+        self._load_history()
+
+    def _load_history(self) -> None:
+        if not HISTORY_PATH.exists():
+            return
+        try:
+            raw = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, list):
+            return
+
+        fields = set(Task.__dataclass_fields__)
+        pending: list[str] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            data = {key: item[key] for key in fields if key in item}
+            task_id = str(data.get("id", ""))
+            if not re.fullmatch(r"[0-9a-f]{12}", task_id):
+                continue
+            try:
+                task = Task(**data)
+            except TypeError:
+                continue
+            if task.status in {"downloading", "merging"}:
+                task.status = "failed"
+                task.error = "服务重启时下载中断"
+                task.detail = "下载失败"
+                task.speed = task.eta = ""
+                task.updated_at = time.time()
+            elif task.status == "queued":
+                pending.append(task.id)
+            self.tasks[task.id] = task
+
+        self._persist()
+        for task_id in pending:
+            self.queue.put_nowait(task_id)
+
+    def _persist(self) -> None:
+        APP_HOME.mkdir(parents=True, exist_ok=True)
+        payload = [asdict(task) for task in self.tasks.values()]
+        temp_path = HISTORY_PATH.with_suffix(".tmp")
+        try:
+            temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            temp_path.replace(HISTORY_PATH)
+            HISTORY_PATH.chmod(0o600)
+        except OSError:
+            logger.exception("Failed to persist download history")
+            temp_path.unlink(missing_ok=True)
+
+    def list_page(self, page: int = 1, page_size: int = 20) -> dict[str, Any]:
+        page_size = min(20, max(1, page_size))
+        page = max(1, page)
+        items = [task.public() for task in reversed(self.tasks.values())]
+        total = len(items)
+        total_pages = max(1, (total + page_size - 1) // page_size) if total else 1
+        page = min(page, total_pages)
+        start = (page - 1) * page_size
+        return {
+            "items": items[start : start + page_size],
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "total_pages": total_pages,
+        }
 
     async def start(self) -> None:
         if self.worker is None or self.worker.done():
@@ -247,6 +351,7 @@ class DownloadManager:
                 await self.worker
             except asyncio.CancelledError:
                 pass
+        self._persist()
 
     def add(self, url: str, title: str, format_id: str, format_label: str) -> Task:
         task = Task(
@@ -259,6 +364,7 @@ class DownloadManager:
         _task_log(task, f"queued: {task.title}\nformat={task.format_id}")
         self.tasks[task.id] = task
         self.queue.put_nowait(task.id)
+        self._persist()
         return task
 
     async def cancel(self, task_id: str) -> Task:
@@ -272,6 +378,7 @@ class DownloadManager:
         process = self.processes.get(task_id)
         if process and process.returncode is None:
             process.terminate()
+        self._persist()
         return task
 
     def remove(self, task_id: str) -> None:
@@ -287,6 +394,7 @@ class DownloadManager:
             except (ValueError, OSError):
                 pass
         del self.tasks[task_id]
+        self._persist()
 
     def get(self, task_id: str) -> Task:
         try:
@@ -319,6 +427,7 @@ class DownloadManager:
             finally:
                 self.processes.pop(task_id, None)
                 self._last_job_finished = time.time()
+                self._persist()
                 self.queue.task_done()
 
     async def _download(self, task: Task, settings: Settings) -> None:

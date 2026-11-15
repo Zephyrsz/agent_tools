@@ -25,7 +25,9 @@ YOUTUBE_HOSTS = {
     "youtu.be",
 }
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
-SUPPORTED_COOKIE_BROWSERS = {"brave", "chrome", "chromium", "edge", "firefox", "safari"}
+SUPPORTED_COOKIE_BROWSERS = {"chrome"}
+HISTORY_PATH = APP_HOME / "history.json"
+HISTORY_PAGE_SIZE = 20
 
 
 @dataclass(slots=True)
@@ -58,7 +60,8 @@ class Settings:
         self.cookies_path = str(Path(self.cookies_path).expanduser().resolve()) if self.cookies_path else ""
         self.cookies_browser = self.cookies_browser.strip().lower()
         if self.cookies_browser not in SUPPORTED_COOKIE_BROWSERS | {""}:
-            raise ValueError("不支持所选浏览器 Cookie 来源")
+            # 旧配置中的其他浏览器来源降级为未配置，避免启动失败。
+            self.cookies_browser = ""
         if self.proxy_url:
             parsed = urlparse(self.proxy_url)
             if parsed.scheme not in {"http", "https", "socks4", "socks5", "socks5h"} or not parsed.hostname:
