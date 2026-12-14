@@ -14,6 +14,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from yt_dlp import YoutubeDL
+from yt_dlp.utils import YoutubeDLError
+
 from .core import APP_HOME, HISTORY_PATH, Settings, normalize_youtube_url
 
 
@@ -81,8 +84,6 @@ def _common_args(settings: Settings) -> list[str]:
         "--no-playlist",
         "--js-runtimes",
         "node",
-        "--remote-components",
-        "ejs:github",
         "--socket-timeout",
         "20",
         "--retries",
@@ -229,38 +230,31 @@ class VideoService:
         return result
 
 
+def _check_chrome_cookies() -> None:
+    # 只检查本机是否有适用于 YouTube 的 Cookie，不请求视频或保存 Cookie 内容。
+    try:
+        with YoutubeDL(
+            {"cookiesfrombrowser": ("chrome",), "quiet": True, "no_warnings": True},
+            auto_init=False,
+        ) as ydl:
+            available = bool(ydl.cookiejar.get_cookies_for_url("https://www.youtube.com/"))
+    except (YoutubeDLError, OSError) as exc:
+        raise DownloadError("无法读取 Chrome Cookie，请检查浏览器和系统钥匙串授权") from exc
+    if not available:
+        raise DownloadError("Chrome 中没有可用的 YouTube Cookie，请在 Chrome 中打开 YouTube 并登录后重试")
+
+
 async def refresh_chrome_cookies(video_service: VideoService) -> Settings:
-    """将 Cookie 来源切换为 Chrome，清空解析缓存，并验证可读取浏览器 Cookie。"""
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_check_chrome_cookies), timeout=60)
+    except TimeoutError:
+        raise DownloadError("刷新 Cookie 超时，请检查 Chrome 和钥匙串授权后重试") from None
+
     settings = Settings.load()
     settings.cookies_browser = "chrome"
     settings.cookies_path = ""
     settings.save()
     video_service.clear_cache()
-
-    process = await asyncio.create_subprocess_exec(
-        "yt-dlp",
-        "--ignore-config",
-        "--cookies-from-browser",
-        "chrome",
-        "--skip-download",
-        "--quiet",
-        "--no-warnings",
-        "--print",
-        "%(id)s",
-        "https://www.youtube.com/watch?v=jNQXAC9IVRw",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=60)
-    except TimeoutError:
-        process.kill()
-        await process.wait()
-        raise DownloadError("刷新 Cookie 超时，请完全退出 Chrome 后重试，或检查钥匙串授权") from None
-
-    combined = b"\n".join(part for part in (stderr, stdout) if part).decode("utf-8", "replace")
-    if process.returncode != 0:
-        raise DownloadError(_friendly_error(combined) or "无法从 Chrome 刷新 Cookie")
     return settings
 
 

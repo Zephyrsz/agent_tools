@@ -79,50 +79,50 @@ def test_interrupted_active_tasks_become_failed_on_reload(monkeypatch, tmp_path)
     assert "重启" in restored.get(task.id).error
 
 
-def test_refresh_chrome_cookies_clears_cache_and_sets_source(monkeypatch, tmp_path):
-    monkeypatch.setattr(downloader, "HISTORY_PATH", tmp_path / "history.json", raising=False)
-    monkeypatch.setattr(downloader, "APP_HOME", tmp_path, raising=False)
+@pytest.fixture
+def refresh_service(monkeypatch, tmp_path):
+    from app import core
 
-    calls = []
-
-    class ProbeProcess:
-        def __init__(self):
-            self.returncode = 0
-
-        async def communicate(self):
-            return b"jNQXAC9IVRw\n", b""
-
-        def kill(self):
-            return None
-
-        async def wait(self):
-            return self.returncode
-
-    async def spawn(*args, **kwargs):
-        calls.append(args)
-        return ProbeProcess()
-
-    class FakeSettings:
-        cookies_browser = ""
-        cookies_path = "/tmp/old.txt"
-
-        @classmethod
-        def load(cls):
-            return cls()
-
-        def save(self):
-            return None
-
-    monkeypatch.setattr(downloader.asyncio, "create_subprocess_exec", spawn)
-    monkeypatch.setattr(downloader, "Settings", FakeSettings)
-
+    monkeypatch.setattr(core, "APP_HOME", tmp_path)
+    monkeypatch.setattr(core, "CONFIG_PATH", tmp_path / "config.json")
+    Settings(cookies_path=str(tmp_path / "old.txt")).save()
     service = downloader.VideoService()
     service._cache["https://www.youtube.com/watch?v=x"] = (0, {"title": "cached"})
-    settings = asyncio.run(downloader.refresh_chrome_cookies(service))
-    assert settings.cookies_browser == "chrome"
-    assert settings.cookies_path == ""
-    assert service._cache == {}
-    assert calls and calls[0][calls[0].index("--cookies-from-browser") + 1] == "chrome"
+    return service
+
+
+def test_refresh_chrome_cookies_is_independent_of_video_formats(monkeypatch, refresh_service):
+    from yt_dlp import YoutubeDL
+
+    class LocalCookies:
+        def get_cookies_for_url(self, url):
+            return [object()] if url == "https://www.youtube.com/" else []
+
+    def local_jar(ydl):
+        assert ydl.params["cookiesfrombrowser"] == ("chrome",)
+        return LocalCookies()
+
+    async def unexpected_probe(*args, **kwargs):
+        pytest.fail("刷新 Cookie 不应启动 yt-dlp 解析测试视频")
+
+    monkeypatch.setattr(downloader.asyncio, "create_subprocess_exec", unexpected_probe)
+    monkeypatch.setattr(YoutubeDL, "cookiejar", property(local_jar))
+    settings = asyncio.run(downloader.refresh_chrome_cookies(refresh_service))
+    assert settings.cookies_browser == Settings.load().cookies_browser == "chrome"
+    assert Settings.load().cookies_path == ""
+    assert refresh_service._cache == {}
+
+
+def test_refresh_without_youtube_cookies_keeps_source_and_cache(monkeypatch, refresh_service):
+    from yt_dlp import YoutubeDL
+    from yt_dlp.cookies import YoutubeDLCookieJar
+
+    monkeypatch.setattr(YoutubeDL, "cookiejar", property(lambda self: YoutubeDLCookieJar()))
+    original = Settings.load()
+    with pytest.raises(downloader.DownloadError, match="YouTube"):
+        asyncio.run(downloader.refresh_chrome_cookies(refresh_service))
+    assert Settings.load() == original
+    assert refresh_service._cache
 
 
 def test_aria_http_error_retries_native_and_keeps_complete_private_log(monkeypatch, tmp_path):

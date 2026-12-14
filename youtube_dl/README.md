@@ -6,7 +6,7 @@
 
 ## 启动
 
-本机需要安装 `aria2c` 与 `ffmpeg`。首次运行：
+本机需要安装 `uv`、Node.js、`aria2c` 和 `ffmpeg`。首次运行：
 
 ```bash
 cd /Users/rgwei/pj/pj_agent/agent_tools/youtube_dl
@@ -61,7 +61,9 @@ Cookie/代理设置切换到 `yt-dlp` 内置下载器，最多切换一次。若
 - 解析和任务之间加入 3–7 秒随机等待。
 - 解析、分片和提取失败采用有限重试；429、403 和身份验证错误会转成可操作提示。
 - `googlevideo` 媒体直链不返回前端，解析与下载使用同一网络出口。
-- 使用本机 Node.js 和 `yt-dlp` 官方推荐的 `ejs:github` 远程组件解决 YouTube 播放器 JS 挑战；组件由 `yt-dlp` 获取并缓存。
+- 使用本机 Node.js 和随 `yt-dlp[default]` 安装的 `yt-dlp-ejs` 处理 YouTube 播放器脚本。
+
+点击「刷新 Cookie」时，服务只检查能否从 Chrome 读取适用于 YouTube 的 Cookie。检查成功后会切换到 Chrome 并清空视频解析缓存，失败时保留原设置和缓存。刷新成功不代表登录状态仍然有效。
 
 如 YouTube 要求验证身份，可在页面中选择一个已登录 YouTube 的本机浏览器，`yt-dlp` 会直接读取该浏览器的 Cookie；也可通过页面加载 Netscape 格式的 `cookies.txt`。加载的文件会复制到 `~/.config/tubesafe/cookies.txt` 并设置为仅当前用户可读写，API 不会回显 Cookie 内容。浏览器 Cookie 可能触发 macOS 钥匙串授权提示。代理应仅使用你拥有或获准使用的网络出口；频繁轮换代理可能增加验证风险。
 
